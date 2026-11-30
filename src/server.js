@@ -1,4 +1,5 @@
 import express from 'express';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Plunderer } from './redeem.js';
@@ -10,8 +11,46 @@ export function startServer({ port = PORT, loginProvider = null, logoutProvider 
   const plunderer = new Plunderer({ loginProvider });
   if (transport) plunderer.setTransport(transport);
   const images = createImageStore(imageFetcher ? { fetcher: imageFetcher } : {});
+  const capability = randomBytes(32).toString('base64url');
 
   const app = express();
+  app.use((req, res, next) => {
+    const localOrigin = `http://127.0.0.1:${req.socket.localPort}`;
+    const requestPath = (req.path.replace(/\/+$/, '') || '/').toLowerCase();
+    const apiPath = requestPath === '/api' || requestPath.startsWith('/api/');
+    const protectedPath = requestPath === '/img' || apiPath;
+
+    res.set('Referrer-Policy', 'no-referrer');
+    res.set('X-Frame-Options', 'DENY');
+    if (req.get('host') !== localOrigin.slice('http://'.length)) {
+      return res.status(421).json({ error: 'Invalid local server host.' });
+    }
+    if (!protectedPath) return next();
+
+    const origin = req.get('origin');
+    const fetchSite = req.get('sec-fetch-site');
+    if ((origin && origin !== localOrigin) || (fetchSite && !['same-origin', 'none'].includes(fetchSite))) {
+      return res.status(403).json({ error: 'Cross-site requests are not allowed.' });
+    }
+
+    const queryCapability = req.method === 'GET' && ['/img', '/api/events'].includes(requestPath) ? req.query.capability : null;
+    const suppliedCapability = req.get('x-plunder-capability') || queryCapability;
+    const supplied = typeof suppliedCapability === 'string' ? Buffer.from(suppliedCapability) : Buffer.alloc(0);
+    const expected = Buffer.from(capability);
+    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+      return res.status(401).json({ error: 'A valid launch capability is required.' });
+    }
+
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      const mediaType = String(req.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
+      if (origin !== localOrigin) return res.status(403).json({ error: 'Mutation origin is required.' });
+      if (req.get('x-plunder-request') !== '1') return res.status(403).json({ error: 'Mutation confirmation header is required.' });
+      if (mediaType !== 'application/json') return res.status(415).json({ error: 'Mutations require application/json.' });
+    }
+
+    if (apiPath) res.set('Cache-Control', 'no-store');
+    next();
+  });
   app.use(express.json({ limit: '1mb' }));
   app.use(express.static(PUBLIC_DIR));
 
@@ -82,10 +121,15 @@ export function startServer({ port = PORT, loginProvider = null, logoutProvider 
 
   app.post('/api/redeem', async (req, res) => {
     try {
-      const { offerIds = null, retryFailed = true } = req.body || {};
+      const { offerIds, allEligible = false, retryFailed = true } = req.body || {};
+      const redeemAll = allEligible === true && offerIds === undefined;
+      const explicitSelection = allEligible === false && Array.isArray(offerIds) && offerIds.length > 0 && offerIds.every((id) => typeof id === 'string' && id.length > 0);
+      if (!redeemAll && !explicitSelection) {
+        return res.status(400).json({ error: 'Choose offerIds or explicitly confirm allEligible.' });
+      }
       if (plunderer.isRunning) return res.status(409).json({ error: 'A plunder run is already in progress.' });
       res.status(202).json({ started: true });
-      await plunderer.runRedeem({ offerIds, retryFailed, source: 'manual' });
+      await plunderer.runRedeem({ offerIds: redeemAll ? null : offerIds, retryFailed, source: 'manual' });
     } catch (err) {
       if (!res.headersSent) fail(res, err);
       else plunderer.log('error', `Plunder failed to start: ${err.message}`);
@@ -161,12 +205,13 @@ export function startServer({ port = PORT, loginProvider = null, logoutProvider 
   return new Promise((resolve) => {
     const server = app.listen(port, '127.0.0.1', () => {
       const actualPort = server.address().port;
-      if (!quiet) console.log(`\n  Plunder running at http://127.0.0.1:${actualPort}\n`);
+      const launchUrl = `http://127.0.0.1:${actualPort}/#capability=${encodeURIComponent(capability)}`;
+      if (!quiet) console.log(`\n  Plunder running at ${launchUrl}\n`);
       plunderer.refreshShop().catch((err) => {
         if (err.code === 'not_logged_in') plunderer.log('warn', 'Not logged in yet. Open the app and press Log in.');
         else plunderer.log('error', `Initial shop refresh failed: ${err.message}`);
       });
-      resolve({ server, plunderer, port: actualPort });
+      resolve({ server, plunderer, port: actualPort, capability, launchUrl });
     });
   });
 }
