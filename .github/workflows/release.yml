@@ -32,11 +32,16 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run ${{ matrix.script }}
+      # Only the installers. release/ also holds *-unpacked folders and debug
+      # metadata that must never end up on the release page.
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.name }}
-          path: release/*
-          include-hidden-files: true
+          path: |
+            release/*.exe
+            release/*.zip
+            release/*.dmg
+            release/*.AppImage
           if-no-files-found: error
 
   release:
@@ -51,4 +56,4 @@ jobs:
       - run: ls -la release
       - uses: softprops/action-gh-release@v2
         with:
-          files: release/**
+          files: release/*
