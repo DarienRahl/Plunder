@@ -13,6 +13,7 @@ export const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 
 export const SESSION_FILE = path.join(DATA_DIR, 'session.json');
 export const COOKIE_JAR = path.join(DATA_DIR, 'cookies.txt');
+export const LOGIN_PROFILE_DIR = path.join(DATA_DIR, 'chrome-profile');
 export const STATE_FILE = path.join(DATA_DIR, 'state.json');
 export const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 export const IMG_CACHE_DIR = path.join(DATA_DIR, 'img-cache');

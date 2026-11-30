@@ -2,12 +2,11 @@ import express from 'express';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Plunderer } from './redeem.js';
-import { PORT, PUBLIC_DIR, ensureDataDir } from './config.js';
-import { clearSession, sessionMeta, writeCookieJarFromHeader } from './session.js';
+import { PORT, PUBLIC_DIR } from './config.js';
+import { sessionMeta, writeCookieJarFromHeader } from './session.js';
 import { createImageStore } from './images.js';
 
-export function startServer({ port = PORT, loginProvider = null, transport = null, imageFetcher = null, quiet = false } = {}) {
-  ensureDataDir();
+export function startServer({ port = PORT, loginProvider = null, logoutProvider = null, transport = null, imageFetcher = null, quiet = false } = {}) {
   const plunderer = new Plunderer({ loginProvider });
   if (transport) plunderer.setTransport(transport);
   const images = createImageStore(imageFetcher ? { fetcher: imageFetcher } : {});
@@ -107,24 +106,31 @@ export function startServer({ port = PORT, loginProvider = null, transport = nul
 
   app.post('/api/login', async (req, res) => {
     if (plunderer.loginBusy) return res.status(409).json({ error: 'A login window is already open.' });
+    if (plunderer.isLoggingOut) return res.status(409).json({ error: 'Logout is still in progress.' });
     res.status(202).json({ started: true });
     plunderer.login().catch((err) => plunderer.log('error', `Login failed: ${err.message}`));
   });
 
-  app.post('/api/logout', (req, res) => {
-    clearSession();
-    plunderer.auth = { state: 'logged_out', checkedAt: Date.now(), error: null };
-    plunderer.log('info', 'Saved session removed.');
-    broadcast('status', status());
-    res.json({ ok: true });
+  app.post('/api/logout', async (req, res) => {
+    try {
+      const clearCredentials = logoutProvider || (await import('./login.js')).clearLoginSession;
+      await plunderer.logout(clearCredentials);
+      plunderer.log('info', 'Logged out and cleared the saved browser session.');
+      broadcast('status', status());
+      res.json({ ok: true });
+    } catch (err) {
+      fail(res, err);
+    }
   });
 
   // Manual fallback: paste the Cookie request header from the browser's DevTools.
   app.post('/api/cookies', async (req, res) => {
     try {
+      if (plunderer.isLoggingOut) return res.status(409).json({ error: 'Logout is still in progress.' });
       const { cookieHeader = '', userAgent } = req.body || {};
       const count = writeCookieJarFromHeader(cookieHeader, { userAgent });
       if (!count) return res.status(400).json({ error: 'No cookies found. Paste the whole cookie: header value.' });
+      plunderer.resumeAuthentication();
       plunderer.log('info', `Imported ${count} cookies by hand.`);
       const shop = await plunderer.refreshShop({ force: true });
       if (!shop) return res.status(401).json({ error: 'Cookies saved, but Epic says you are not logged in.' });

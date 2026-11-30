@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { COOKIE_JAR, SESSION_FILE, SHOP_HOST, ensureDataDir, readJson, writePrivateFile } from './config.js';
+import { COOKIE_JAR, LOGIN_PROFILE_DIR, SESSION_FILE, SHOP_HOST, readJson } from './config.js';
 
 // Cloudflare's own cookies (__cf_bm, cf_clearance, ...) are bound to the browser
 // that obtained them, so sending them from curl only causes challenges. curl gets
@@ -69,13 +69,23 @@ export function sessionMeta() {
 }
 
 export function clearSession() {
+  let cleanupError = null;
   for (const f of [SESSION_FILE, COOKIE_JAR]) {
     try {
       fs.unlinkSync(f);
-    } catch {
-      // already gone
+    } catch (err) {
+      if (err.code !== 'ENOENT') cleanupError ||= err;
     }
   }
+  try {
+    fs.rmSync(LOGIN_PROFILE_DIR, { recursive: true, force: true });
+  } catch (err) {
+    cleanupError ||= err;
+  }
+
+  const remaining = [SESSION_FILE, COOKIE_JAR, LOGIN_PROFILE_DIR].filter((entry) => fs.existsSync(entry));
+  if (!cleanupError && remaining.length) cleanupError = new Error(`Session data could not be cleared: ${remaining.join(', ')}`);
+  if (cleanupError) throw cleanupError;
 }
 
 // Fallback when the browser window is blocked by a Cloudflare check: paste the

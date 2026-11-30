@@ -2,22 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright-core';
-import {
-  BASE_URL,
-  BROWSER_PROFILE_DIR,
-  COOKIE_JAR,
-  ROOT_DIR,
-  SESSION_FILE,
-  ensureDataDir,
-  ensurePrivateDirectory,
-  sleep,
-  writePrivateFile,
-} from './config.js';
-import { loadSessionMeta, writeCookieJar } from './session.js';
+import { BASE_URL, COOKIE_JAR, LOGIN_PROFILE_DIR, ROOT_DIR, SESSION_FILE, sleep } from './config.js';
+import { clearSession, loadSessionMeta, writeCookieJar } from './session.js';
 
 const CHANNELS = ['chrome', 'msedge'];
 const LOGIN_TIMEOUT_MS = 8 * 60 * 1000;
-const PROFILE_DIR = BROWSER_PROFILE_DIR;
+
+let activeContext = null;
+let activeLoginFinished = null;
+let loginGeneration = 0;
 
 // Only ever kills browsers that Playwright itself launched (or ones holding our
 // private profile), never the user's own Chrome/Edge windows.
@@ -25,14 +18,14 @@ function killStaleBrowsers() {
   if (process.platform !== 'win32') return;
   try {
     const script = path.join(ROOT_DIR, 'scripts', 'kill-stale-browsers.ps1');
-    execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-ProfileDir', PROFILE_DIR], { stdio: 'ignore' });
+    execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-ProfileDir', LOGIN_PROFILE_DIR], { stdio: 'ignore' });
   } catch {
     // best effort
   }
 }
 
 async function launchPersistent(onStatus) {
-  ensurePrivateDirectory(PROFILE_DIR);
+  fs.mkdirSync(LOGIN_PROFILE_DIR, { recursive: true });
   const options = {
     headless: false,
     viewport: null,
@@ -47,14 +40,14 @@ async function launchPersistent(onStatus) {
   };
   for (const channel of CHANNELS) {
     try {
-      const context = await chromium.launchPersistentContext(PROFILE_DIR, { ...options, channel });
+      const context = await chromium.launchPersistentContext(LOGIN_PROFILE_DIR, { ...options, channel });
       onStatus?.(`Opened ${channel === 'msedge' ? 'Microsoft Edge' : 'Google Chrome'} window.`, 'info');
       return context;
     } catch {
       // channel not installed
     }
   }
-  const context = await chromium.launchPersistentContext(PROFILE_DIR, options);
+  const context = await chromium.launchPersistentContext(LOGIN_PROFILE_DIR, options);
   onStatus?.('Opened bundled Chromium window.', 'info');
   return context;
 }
@@ -76,13 +69,22 @@ async function isLoggedInOnPage(page) {
  * cookie jar in data/cookies.txt.
  */
 export async function launchLogin({ onStatus } = {}) {
-  ensureDataDir();
-  killStaleBrowsers();
-  const hasSession = !!loadSessionMeta() && fs.existsSync(COOKIE_JAR);
-  if (hasSession) onStatus?.('Using the saved session. The window should already be logged in.', 'info');
+  const generation = ++loginGeneration;
+  let context = null;
+  let markFinished;
+  const finished = new Promise((resolve) => {
+    markFinished = resolve;
+  });
+  activeLoginFinished = finished;
 
-  const context = await launchPersistent(onStatus);
   try {
+    killStaleBrowsers();
+    const hasSession = !!loadSessionMeta() && fs.existsSync(COOKIE_JAR);
+    if (hasSession) onStatus?.('Using the saved session. The window should already be logged in.', 'info');
+
+    context = await launchPersistent(onStatus);
+    activeContext = context;
+    if (generation !== loginGeneration) return { ok: false };
     await context.addInitScript(() => {
       Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
       Object.defineProperty(navigator, 'languages', { get: () => ['en-GB', 'en'] });
@@ -98,15 +100,17 @@ export async function launchLogin({ onStatus } = {}) {
     let lastStatus = 0;
     let userAgent;
     while (Date.now() - started < LOGIN_TIMEOUT_MS) {
-      if (page.isClosed()) break;
+      if (generation !== loginGeneration || page.isClosed()) break;
       if (await isLoggedInOnPage(page)) {
         await sleep(2500); // let the auth callback cookies settle
+        if (generation !== loginGeneration) break;
         for (let i = 0; i < 3 && !userAgent; i++) {
           userAgent = await page.evaluate(() => navigator.userAgent).catch(() => null);
           if (!userAgent) await sleep(1000);
         }
         const state = await context.storageState();
-        writePrivateFile(SESSION_FILE, JSON.stringify({ ...state, userAgent, savedAt: Date.now(), manual: false }, null, 2));
+        if (generation !== loginGeneration) break;
+        fs.writeFileSync(SESSION_FILE, JSON.stringify({ ...state, userAgent, savedAt: Date.now(), manual: false }, null, 2));
         writeCookieJar(state);
         onStatus?.(`Logged in. Saved ${state.cookies.length} cookies.`, 'success');
         return { ok: true };
@@ -120,6 +124,18 @@ export async function launchLogin({ onStatus } = {}) {
     onStatus?.('The window closed before you signed in.', 'warn');
     return { ok: false };
   } finally {
-    await context.close().catch(() => {});
+    await context?.close().catch(() => {});
+    if (activeContext === context) activeContext = null;
+    markFinished();
+    if (activeLoginFinished === finished) activeLoginFinished = null;
   }
+}
+
+export async function clearLoginSession() {
+  loginGeneration++;
+  const finished = activeLoginFinished;
+  await activeContext?.close().catch(() => {});
+  if (finished) await finished;
+  killStaleBrowsers();
+  clearSession();
 }
