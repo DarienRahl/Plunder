@@ -98,7 +98,9 @@ function openOffer(offer) {
       modal.detail = data;
       renderOffer();
     })
-    .catch((err) => toast(err.message, 'error'));
+    .catch((err) => {
+      toast(/server error \(500\)/.test(err.message) ? 'Epic did not return the details for this one, showing what the shop already has.' : err.message, 'warn');
+    });
 }
 
 function closeOffer() {
