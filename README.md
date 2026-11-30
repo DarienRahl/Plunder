@@ -92,8 +92,10 @@ Then pick one:
 
 ```
 npm run electron      # desktop app, recommended
-npm start             # or the web UI at http://127.0.0.1:4173
+npm start             # web UI; open the one-time launch URL printed in the terminal
 ```
+
+The web server generates a new high-entropy launch capability each time it starts. Open the complete URL it prints, including its fragment; an old bookmark or the bare port cannot access account data or actions.
 
 > [!TIP]
 > On Windows, `ELECTRON_RUN_AS_NODE` is sometimes set by other tooling in the shell. If `electron .` prints a plain Node stack trace about `app` being undefined, that variable is the reason. Unset it and try again.

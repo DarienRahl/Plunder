@@ -5,6 +5,28 @@ const logBody = $('#log');
 const chipsEl = $('#chips');
 const toasts = $('#toasts');
 
+function readCapability() {
+  const fromFragment = new URLSearchParams(location.hash.slice(1)).get('capability') || '';
+  if (fromFragment) {
+    sessionStorage.setItem('plunderCapability', fromFragment);
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
+    return fromFragment;
+  }
+  return sessionStorage.getItem('plunderCapability') || '';
+}
+
+const capability = readCapability();
+const authorizedUrl = (path) => {
+  const url = new URL(path, location.origin);
+  url.searchParams.set('capability', capability);
+  return `${url.pathname}${url.search}`;
+};
+const authorizedFetch = (path, options = {}) => {
+  const headers = new Headers(options.headers || {});
+  headers.set('X-Plunder-Capability', capability);
+  return fetch(path, { ...options, headers });
+};
+
 const state = {
   status: null,
   shop: null,
@@ -69,7 +91,7 @@ const TYPE_LABELS = {
   microphone: 'Microphone', deck: 'DJ Deck', companion: 'Companion', spawner: 'Spawner', jamtrack: 'Jam Track',
 };
 const typeLabel = (t) => TYPE_LABELS[String(t || '').toLowerCase()] || String(t || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase()) || 'Item';
-const proxy = (u) => (u ? '/img?u=' + encodeURIComponent(u) : '');
+const proxy = (u) => (u ? authorizedUrl('/img?u=' + encodeURIComponent(u)) : '');
 const bestSize = (r) => r?.xl || r?.lg || r?.md || r?.sm || r?.xs || r?.cosmo?.url || '';
 
 const modal = {
@@ -90,7 +112,7 @@ function openOffer(offer) {
   document.body.style.overflow = 'hidden';
   renderOffer();
   $('#modalClose').focus();
-  fetch(`/api/offer/${encodeURIComponent(offer.urlName)}`)
+  authorizedFetch(`/api/offer/${encodeURIComponent(offer.urlName)}`)
     .then(async (r) => {
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || 'Could not load the offer');
@@ -495,7 +517,7 @@ function makeTile(o, index, isNew) {
     img.decoding = 'async';
     img.alt = o.title;
     img.addEventListener('error', () => img.classList.add('hidden'));
-    img.src = '/img?u=' + encodeURIComponent(o.image);
+    img.src = proxy(o.image);
     media.appendChild(img);
   } else {
     const ph = document.createElement('div');
@@ -667,10 +689,10 @@ setInterval(() => {
 
 // ---------- actions ----------
 async function api(path, body) {
-  const res = await fetch(path, {
+  const res = await authorizedFetch(path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined,
+    headers: { 'content-type': 'application/json', 'X-Plunder-Request': '1' },
+    body: JSON.stringify(body || {}),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
@@ -679,7 +701,7 @@ async function api(path, body) {
 
 async function redeemAll() {
   try {
-    await api('/api/redeem', {});
+    await api('/api/redeem', { allEligible: true });
     toast('Started. Bundles go first, then everything else.', 'info');
   } catch (err) {
     toast(err.message, 'error');
@@ -755,7 +777,7 @@ function setConnection(ok, text) {
   $('#connectionText').textContent = text || (ok ? 'live' : 'reconnecting');
 }
 
-const es = new EventSource('/api/events');
+const es = new EventSource(authorizedUrl('/api/events'));
 es.addEventListener('open', () => setConnection(true));
 es.addEventListener('snapshot', (e) => {
   const d = JSON.parse(e.data);
@@ -792,7 +814,10 @@ es.addEventListener('claimed', (e) => {
   toast(`${d.title} claimed`, 'success', 3000);
 });
 es.addEventListener('claimed-item', () => {});
-es.onerror = () => setConnection(false);
+es.onerror = () => setConnection(false, capability ? undefined : 'open the launch URL shown in the terminal');
 
 // Fallback initial fetch in case the SSE snapshot is delayed
-fetch('/api/status').then((r) => r.json()).then((s) => { if (!state.status) { state.status = s; renderStatus(); } }).catch(() => {});
+authorizedFetch('/api/status').then((r) => {
+  if (!r.ok) throw new Error(`Request failed (${r.status})`);
+  return r.json();
+}).then((s) => { if (!state.status) { state.status = s; renderStatus(); } }).catch(() => {});
