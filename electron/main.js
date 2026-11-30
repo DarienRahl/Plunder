@@ -13,7 +13,7 @@ if (app.isPackaged) app.setName('Plunder');
 process.env.PLUNDER_DATA_DIR ||= app.isPackaged ? app.getPath('userData') : path.join(__dirname, '..', 'data');
 fs.mkdirSync(process.env.PLUNDER_DATA_DIR, { recursive: true });
 
-const [{ startServer }, { BASE_URL, COOKIE_JAR, DATA_DIR, SESSION_FILE }, { writeCookieJar }] = await Promise.all([
+const [{ startServer }, { BASE_URL, COOKIE_JAR, DATA_DIR, SESSION_FILE }, { clearSession, writeCookieJar }] = await Promise.all([
   import('../src/server.js'),
   import('../src/config.js'),
   import('../src/session.js'),
@@ -31,8 +31,39 @@ const UA = `Mozilla/5.0 (${platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chr
 
 let mainWindow = null;
 let loginWindow = null;
+let activeLoginFinished = null;
+let loginGeneration = 0;
+let sessionRequestsEnabled = true;
+let activeSessionRequests = 0;
+const sessionIdleWaiters = new Set();
 
 const epicSession = () => session.fromPartition(PARTITION);
+
+function sessionUnavailable() {
+  const err = new Error('Not logged in to fortnite.com.');
+  err.code = 'not_logged_in';
+  return err;
+}
+
+async function withSessionRequest(request) {
+  if (!sessionRequestsEnabled) throw sessionUnavailable();
+  activeSessionRequests++;
+  try {
+    return await request();
+  } finally {
+    activeSessionRequests--;
+    if (activeSessionRequests === 0) {
+      for (const resolve of sessionIdleWaiters) resolve();
+      sessionIdleWaiters.clear();
+    }
+  }
+}
+
+async function disableSessionRequests() {
+  sessionRequestsEnabled = false;
+  if (activeSessionRequests === 0) return;
+  await new Promise((resolve) => sessionIdleWaiters.add(resolve));
+}
 
 function isEpicUrl(url) {
   try {
@@ -46,16 +77,17 @@ function isEpicUrl(url) {
 // Chromium's own network stack with the login session's cookies. No jar juggling.
 function createTransport() {
   const ses = epicSession();
-  return async (pathname, { method, body, headers }) => {
-    const res = await ses.fetch(`${BASE_URL}${pathname}`, {
-      method,
-      headers,
-      body: body ?? undefined,
-      redirect: 'manual',
-      credentials: 'include',
+  return (pathname, { method, body, headers }) =>
+    withSessionRequest(async () => {
+      const res = await ses.fetch(`${BASE_URL}${pathname}`, {
+        method,
+        headers,
+        body: body ?? undefined,
+        redirect: 'manual',
+        credentials: 'include',
+      });
+      return { status: res.status, body: await res.text(), retryAfter: res.headers.get('retry-after') || '' };
     });
-    return { status: res.status, body: await res.text(), retryAfter: res.headers.get('retry-after') || '' };
-  };
 }
 
 // The image CDNs only serve requests referred from fortnite.com, so the local
@@ -79,32 +111,35 @@ function spoofImageReferer(ses) {
 
 function createImageFetcher() {
   const ses = epicSession();
-  return async (url) => {
-    const res = await ses.fetch(url, { credentials: 'include' });
-    return { status: res.status, type: res.headers.get('content-type') || '', body: Buffer.from(await res.arrayBuffer()) };
-  };
+  return (url) =>
+    withSessionRequest(async () => {
+      const res = await ses.fetch(url, { credentials: 'include' });
+      return { status: res.status, type: res.headers.get('content-type') || '', body: Buffer.from(await res.arrayBuffer()) };
+    });
 }
 
 async function captureSession() {
-  const ses = epicSession();
-  const cookies = await ses.cookies.get({ url: 'https://www.fortnite.com' });
-  const state = {
-    cookies: cookies.map((c) => ({
-      name: c.name,
-      value: c.value,
-      domain: c.domain,
-      path: c.path,
-      expires: c.session ? -1 : c.expirationDate,
-      httpOnly: c.httpOnly,
-      secure: c.secure,
-    })),
-    userAgent: UA,
-    savedAt: Date.now(),
-    manual: false,
-  };
-  fs.writeFileSync(SESSION_FILE, JSON.stringify(state, null, 2));
-  writeCookieJar(state);
-  return state;
+  return withSessionRequest(async () => {
+    const ses = epicSession();
+    const cookies = await ses.cookies.get({ url: 'https://www.fortnite.com' });
+    const state = {
+      cookies: cookies.map((c) => ({
+        name: c.name,
+        value: c.value,
+        domain: c.domain,
+        path: c.path,
+        expires: c.session ? -1 : c.expirationDate,
+        httpOnly: c.httpOnly,
+        secure: c.secure,
+      })),
+      userAgent: UA,
+      savedAt: Date.now(),
+      manual: false,
+    };
+    fs.writeFileSync(SESSION_FILE, JSON.stringify(state, null, 2));
+    writeCookieJar(state);
+    return state;
+  });
 }
 
 // fortnite.com hands anonymous visitors a cookie named EPIC_AUTH_SKIP_<clientId>,
@@ -139,6 +174,7 @@ async function electronLogin({ onStatus } = {}) {
     loginWindow.focus();
     return { ok: false };
   }
+  const generation = ++loginGeneration;
   const ses = epicSession();
   ses.setUserAgent(UA);
 
@@ -173,6 +209,12 @@ async function electronLogin({ onStatus } = {}) {
   onStatus?.('Sign in window is open. Log in with your Epic account (2FA and all).', 'info');
   win.loadURL(`${BASE_URL}/item-shop`);
 
+  let markFinished;
+  const finished = new Promise((resolve) => {
+    markFinished = resolve;
+  });
+  activeLoginFinished = finished;
+
   return new Promise((resolve) => {
     let settled = false;
     let timer = null;
@@ -183,15 +225,23 @@ async function electronLogin({ onStatus } = {}) {
       clearInterval(timer);
       if (win && !win.isDestroyed()) win.close();
       loginWindow = null;
-      if (ok) {
-        try {
-          await captureSession();
-          onStatus?.('Logged in. Session saved.', 'success');
-        } catch (err) {
-          onStatus?.(`Logged in, but saving the session failed: ${err.message}`, 'warn');
+      let authenticated = ok && generation === loginGeneration;
+      try {
+        if (authenticated) {
+          sessionRequestsEnabled = true;
+          try {
+            await captureSession();
+            onStatus?.('Logged in. Session saved.', 'success');
+          } catch (err) {
+            onStatus?.(`Logged in, but saving the session failed: ${err.message}`, 'warn');
+          }
         }
+        authenticated = authenticated && generation === loginGeneration;
+        resolve({ ok: authenticated });
+      } finally {
+        markFinished();
+        if (activeLoginFinished === finished) activeLoginFinished = null;
       }
-      resolve({ ok });
     };
 
     let verifying = false;
@@ -215,6 +265,37 @@ async function electronLogin({ onStatus } = {}) {
 
     win.on('closed', () => finish(false));
   });
+}
+
+async function electronLogout() {
+  loginGeneration++;
+  await disableSessionRequests();
+
+  const finished = activeLoginFinished;
+  if (loginWindow && !loginWindow.isDestroyed()) loginWindow.close();
+  if (finished) await finished;
+
+  const ses = epicSession();
+  let cleanupError = null;
+  for (const cleanup of [() => ses.clearStorageData(), () => ses.clearCache(), () => ses.clearAuthCache()]) {
+    try {
+      await cleanup();
+    } catch (err) {
+      cleanupError ||= err;
+    }
+  }
+  try {
+    const remainingCookies = await ses.cookies.get({});
+    if (remainingCookies.length !== 0) cleanupError ||= new Error('Electron session cookies could not be cleared.');
+  } catch (err) {
+    cleanupError ||= err;
+  }
+  try {
+    clearSession();
+  } catch (err) {
+    cleanupError ||= err;
+  }
+  if (cleanupError) throw cleanupError;
 }
 
 function createMainWindow(port) {
@@ -271,6 +352,7 @@ if (!gotLock) {
       port: 0,
       quiet: true,
       loginProvider: electronLogin,
+      logoutProvider: electronLogout,
       transport: createTransport(),
       imageFetcher: createImageFetcher(),
     });

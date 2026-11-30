@@ -239,6 +239,10 @@ export class Plunderer extends EventEmitter {
     this.run = null;
     this.nextCheck = Date.now() + 8000;
     this.loginBusy = false;
+    this.authBlocked = false;
+    this.activeAuthOperations = 0;
+    this.authIdleWaiters = new Set();
+    this.logoutPromise = null;
     this.logs = [];
     this.offerCache = new Map();
     this.timer = setInterval(() => this.tick().catch((err) => this.log('error', `Scheduler error: ${err.message}`)), 20000);
@@ -262,6 +266,81 @@ export class Plunderer extends EventEmitter {
 
   get isRunning() {
     return !!this.run;
+  }
+
+  get isLoggingOut() {
+    return !!this.logoutPromise;
+  }
+
+  beginAuthenticatedOperation() {
+    if (this.authBlocked) throw new EpicError('Not logged in to fortnite.com.', 'not_logged_in');
+    this.activeAuthOperations++;
+    let finished = false;
+    return () => {
+      if (finished) return;
+      finished = true;
+      this.activeAuthOperations--;
+      if (this.activeAuthOperations === 0) {
+        for (const resolve of this.authIdleWaiters) resolve();
+        this.authIdleWaiters.clear();
+      }
+    };
+  }
+
+  async withAuthenticatedOperation(operation) {
+    const finish = this.beginAuthenticatedOperation();
+    try {
+      return await operation();
+    } finally {
+      finish();
+    }
+  }
+
+  async waitForAuthenticatedOperations() {
+    if (this.activeAuthOperations === 0) return;
+    await new Promise((resolve) => this.authIdleWaiters.add(resolve));
+  }
+
+  clearAccountState() {
+    this.shop = null;
+    this.rawCatalog = null;
+    this.offerCache.clear();
+    this.rateLimitedUntil = 0;
+    this.emit('shop', null);
+  }
+
+  resumeAuthentication() {
+    if (this.logoutPromise) throw new Error('Logout is still in progress.');
+    this.authBlocked = false;
+  }
+
+  async logout(clearCredentials) {
+    if (this.logoutPromise) return this.logoutPromise;
+
+    this.authBlocked = true;
+    this.stop();
+    this.clearAccountState();
+    this.auth = { state: 'logged_out', checkedAt: Date.now(), error: null };
+    this.emit('status', this.summary());
+
+    const logoutPromise = (async () => {
+      await this.waitForAuthenticatedOperations();
+      try {
+        await clearCredentials();
+      } finally {
+        // An operation that was already in flight may have repopulated these
+        // fields while logout waited for it to finish.
+        this.clearAccountState();
+        this.auth = { state: 'logged_out', checkedAt: Date.now(), error: null };
+      }
+    })();
+    this.logoutPromise = logoutPromise;
+    try {
+      await logoutPromise;
+    } finally {
+      this.logoutPromise = null;
+      this.emit('status', this.summary());
+    }
   }
 
   // Electron swaps in a transport backed by session.fetch; default is curl.
@@ -290,7 +369,11 @@ export class Plunderer extends EventEmitter {
     return Math.min(afterReset, interval);
   }
 
-  async refreshShop({ force = false } = {}) {
+  async refreshShop(options = {}) {
+    return this.withAuthenticatedOperation(() => this.refreshShopAuthenticated(options));
+  }
+
+  async refreshShopAuthenticated({ force = false } = {}) {
     if (!force && this.isShopFresh()) return this.shop;
     if (Date.now() < this.rateLimitedUntil) {
       throw new EpicError('Still backing off after a rate limit.', 'rate_limited', { retryAfter: (this.rateLimitedUntil - Date.now()) / 1000 });
@@ -356,6 +439,10 @@ export class Plunderer extends EventEmitter {
 
   // Offer detail page data (media, included items, tagline), cached for a few hours.
   async getOffer(urlName) {
+    return this.withAuthenticatedOperation(() => this.getOfferAuthenticated(urlName));
+  }
+
+  async getOfferAuthenticated(urlName) {
     if (!/^[a-z0-9-]+$/i.test(urlName)) throw new EpicError('Bad offer name.', 'http');
     const cached = this.offerCache.get(urlName);
     if (cached && Date.now() - cached.at < 6 * 60 * 60_000) return cached.data;
@@ -390,14 +477,18 @@ export class Plunderer extends EventEmitter {
       settings: this.settings,
       run: this.progress(),
       rateLimitedUntil: this.rateLimitedUntil > Date.now() ? this.rateLimitedUntil : null,
-      nextCheck: this.settings.auto ? this.nextCheck : null,
+      nextCheck: this.settings.auto && !this.authBlocked ? this.nextCheck : null,
       nextReset: nextShopReset(),
       loginBusy: this.loginBusy,
       now: Date.now(),
     };
   }
 
-  async runRedeem({ offerIds = null, retryFailed = true, source = 'manual' } = {}) {
+  async runRedeem(options = {}) {
+    return this.withAuthenticatedOperation(() => this.runRedeemAuthenticated(options));
+  }
+
+  async runRedeemAuthenticated({ offerIds = null, retryFailed = true, source = 'manual' } = {}) {
     if (this.run) throw new Error('A plunder run is already in progress.');
     const shop = await this.refreshShop();
     let targets = shop.offers.filter((o) => o.eligible);
@@ -445,6 +536,7 @@ export class Plunderer extends EventEmitter {
         let result = null;
         let lastError = null;
         for (let attempt = 1; attempt <= 2; attempt++) {
+          if (this.run.stopped) break;
           try {
             result = await client.purchase(offer.offerId, offer.finalPrice);
             lastError = null;
@@ -454,11 +546,14 @@ export class Plunderer extends EventEmitter {
             if (err.code === 'rate_limited' && attempt === 1) {
               this.log('warn', 'Epic is rate limiting us. Waiting 60s, then trying again.');
               await sleep(60_000);
+              if (this.run.stopped) break;
               continue;
             }
             break;
           }
         }
+
+        if (this.run.stopped && !result) break;
 
         if (lastError) {
           this.run.failed++;
@@ -562,7 +657,7 @@ export class Plunderer extends EventEmitter {
   }
 
   async tick() {
-    if (!this.settings.auto || this.run || this.loginBusy) return;
+    if (!this.settings.auto || this.authBlocked || this.run || this.loginBusy) return;
     if (Date.now() < this.nextCheck) return;
     this.nextCheck = this.computeNextCheck();
     if (Date.now() < this.rateLimitedUntil) {
@@ -587,6 +682,7 @@ export class Plunderer extends EventEmitter {
 
   async login() {
     if (this.loginBusy) throw new Error('A login window is already open.');
+    if (this.logoutPromise) throw new Error('Logout is still in progress.');
     this.loginBusy = true;
     this.emit('status', this.summary());
     try {
@@ -594,7 +690,8 @@ export class Plunderer extends EventEmitter {
       const result = await provider({
         onStatus: (msg, level) => this.log(level || 'info', msg),
       });
-      if (result.ok) {
+      if (result.ok && !this.logoutPromise) {
+        this.authBlocked = false;
         try {
           await this.refreshShop({ force: true });
           if (this.settings.auto) this.nextCheck = Date.now() + 5000;
