@@ -240,6 +240,7 @@ export class Plunderer extends EventEmitter {
     this.nextCheck = Date.now() + 8000;
     this.loginBusy = false;
     this.logs = [];
+    this.offerCache = new Map();
     this.timer = setInterval(() => this.tick().catch((err) => this.log('error', `Scheduler error: ${err.message}`)), 20000);
     this.timer.unref?.();
   }
@@ -351,6 +352,20 @@ export class Plunderer extends EventEmitter {
     };
     walk(this.rawCatalog);
     return found;
+  }
+
+  // Offer detail page data (media, included items, tagline), cached for a few hours.
+  async getOffer(urlName) {
+    if (!/^[a-z0-9-]+$/i.test(urlName)) throw new EpicError('Bad offer name.', 'http');
+    const cached = this.offerCache.get(urlName);
+    if (cached && Date.now() - cached.at < 6 * 60 * 60_000) return cached.data;
+    const client = createClient({ transport: this.transport });
+    const doc = await client.getOffer(urlName);
+    const route = Object.entries(doc).find(([k]) => k !== 'root')?.[1];
+    const item = route?.data?.item || null;
+    if (!item) throw new EpicError('Offer not found.', 'http');
+    this.offerCache.set(urlName, { at: Date.now(), data: item });
+    return item;
   }
 
   summary(session = null) {

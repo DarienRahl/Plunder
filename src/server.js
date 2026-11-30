@@ -41,6 +41,15 @@ export function startServer({ port = PORT, loginProvider = null, transport = nul
     res.json(node);
   });
 
+  // Offer detail (what the website shows when you click a tile).
+  app.get('/api/offer/:urlName', async (req, res) => {
+    try {
+      res.json(await plunderer.getOffer(req.params.urlName));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
   // Item images are proxied and cached locally (see images.js).
   app.get('/img', async (req, res) => {
     const url = String(req.query.u || '');

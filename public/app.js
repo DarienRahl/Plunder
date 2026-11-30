@@ -59,6 +59,200 @@ function toast(msg, type = 'info', ms = 4200) {
   }, ms);
 }
 
+// ---------- offer modal ----------
+const TYPE_LABELS = {
+  outfit: 'Outfit', backbling: 'Back Bling', pickaxe: 'Pickaxe', emote: 'Emote', wrap: 'Wrap', itemwrap: 'Wrap',
+  loadingscreen: 'Loading Screen', music: 'Jam Track', sparkssong: 'Jam Track', glider: 'Glider', contrail: 'Contrail',
+  skydivefp: 'Skydive Trail', spray: 'Spray', emoji: 'Emoji', toy: 'Toy', pet: 'Pet', petcarrier: 'Pet Carrier',
+  vehicle: 'Vehicle', body: 'Vehicle Body', wheels: 'Wheels', shoes: 'Kicks', bodysuit: 'Bodysuit', sidekick: 'Sidekick',
+  bundle: 'Bundle', dynamicbundle: 'Bundle', keytar: 'Keytar', bass: 'Bass', guitar: 'Guitar', drum: 'Drums',
+  microphone: 'Microphone', deck: 'DJ Deck', companion: 'Companion', spawner: 'Spawner', jamtrack: 'Jam Track',
+};
+const typeLabel = (t) => TYPE_LABELS[String(t || '').toLowerCase()] || String(t || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase()) || 'Item';
+const proxy = (u) => (u ? '/img?u=' + encodeURIComponent(u) : '');
+const bestSize = (r) => r?.xl || r?.lg || r?.md || r?.sm || r?.xs || r?.cosmo?.url || '';
+
+const modal = {
+  el: null,
+  offer: null,
+  detail: null,
+  slide: 0,
+};
+
+function openOffer(offer) {
+  if (!offer?.urlName) return;
+  modal.offer = offer;
+  modal.detail = null;
+  modal.slide = 0;
+  modal.el = $('#modal');
+  modal.el.classList.remove('hidden');
+  modal.el.setAttribute('aria-hidden', 'false');
+  document.body.style.overflow = 'hidden';
+  renderOffer();
+  $('#modalClose').focus();
+  fetch(`/api/offer/${encodeURIComponent(offer.urlName)}`)
+    .then(async (r) => {
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || 'Could not load the offer');
+      if (modal.offer?.offerId !== offer.offerId) return;
+      modal.detail = data;
+      renderOffer();
+    })
+    .catch((err) => toast(err.message, 'error'));
+}
+
+function closeOffer() {
+  $('#modal').classList.add('hidden');
+  $('#modal').setAttribute('aria-hidden', 'true');
+  document.body.style.overflow = '';
+  modal.offer = null;
+  modal.detail = null;
+}
+
+function setSlide(i) {
+  modal.slide = i;
+  renderOffer();
+}
+
+function renderOffer() {
+  const offer = modal.offer;
+  const d = modal.detail;
+  if (!offer) return;
+  const live = state.shop?.offers.find((o) => o.offerId === offer.offerId) || offer;
+  const media = $('#modalSlide');
+  $('#modalBgImg').style.backgroundImage = d?.background?.url ? `url(${proxy(d.background.url)})` : '';
+  const mediaEl = document.querySelector('.modal-media');
+  if (mediaEl) {
+    mediaEl.style.setProperty('--mc1', live.color1);
+    mediaEl.style.setProperty('--mc2', live.color2);
+  }
+
+  const slides = [];
+  const mainImg = bestSize(d?.media?.mediaResources) || live.image;
+  slides.push({ label: d?.title || live.title, url: mainImg });
+  const includedItems = d?.includedItems || [];
+  const titleCounts = includedItems.reduce((m, inc) => m.set(inc.title, (m.get(inc.title) || 0) + 1), new Map());
+  for (const inc of includedItems) {
+    const label = titleCounts.get(inc.title) > 1 ? `${inc.title} (${typeLabel(inc.type)})` : inc.title;
+    slides.push({ label, url: bestSize(inc.media?.mediaResources) });
+  }
+  const current = slides[Math.min(modal.slide, slides.length - 1)];
+  media.classList.toggle('loading', !current?.url);
+  media.innerHTML = '';
+  if (current?.url) {
+    const img = document.createElement('img');
+    img.src = proxy(current.url);
+    img.alt = current.label;
+    media.appendChild(img);
+  }
+
+  const tabs = $('#modalTabs');
+  tabs.innerHTML = '';
+  slides.forEach((s, i) => {
+    const b = document.createElement('button');
+    b.textContent = s.label;
+    b.className = i === Math.min(modal.slide, slides.length - 1) ? 'active' : '';
+    b.onclick = () => setSlide(i);
+    tabs.appendChild(b);
+  });
+  updateScrollFades();
+
+  $('#modalType').textContent = live.type || typeLabel(d?.offerMainType || d?.assetType);
+  $('#modalTitle').textContent = d?.title || live.title;
+  $('#modalTagline').textContent = d?.tagline || '';
+  const tag = $('#modalTagline');
+  tag.style.display = tag.textContent ? '' : 'none';
+
+  const status = $('#modalStatus');
+  status.innerHTML = '';
+  const b = badgeFor(live);
+  const badge = document.createElement('span');
+  badge.className = `badge ${b.cls}`;
+  badge.textContent = b.text;
+  status.appendChild(badge);
+  if (d?.outDate) {
+    const until = document.createElement('span');
+    until.textContent = `In the shop until ${new Date(d.outDate).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+    status.appendChild(until);
+  }
+  if (live.status === 'claimed' || live.status === 'owned') {
+    const own = document.createElement('span');
+    own.textContent = live.status === 'claimed' ? 'Claimed by Plunder' : 'Already in your locker';
+    status.appendChild(own);
+  }
+
+  const actions = $('#modalActions');
+  actions.innerHTML = '';
+  const running = !!state.status?.run;
+  if (['free', 'failed'].includes(live.status) && !running && state.status?.auth?.state === 'ok') {
+    const claim = document.createElement('button');
+    claim.className = 'btn gold';
+    claim.innerHTML = `<span>${live.status === 'failed' ? 'Retry claim' : 'Claim for free'}</span><i class="shine"></i>`;
+    claim.onclick = () => {
+      claim.disabled = true;
+      claim.innerHTML = `<span>Claiming...</span>`;
+      markWorking(live.offerId);
+      claimItem(live.offerId);
+    };
+    actions.appendChild(claim);
+  } else if (running && ['free', 'failed'].includes(live.status)) {
+    const note = document.createElement('span');
+    note.className = 'reason';
+    note.textContent = 'A plunder run is in progress, claims from here unlock when it finishes.';
+    actions.appendChild(note);
+  }
+
+  const included = $('#modalIncluded');
+  included.innerHTML = '';
+  const items = includedItems;
+  if (items.length === 0) {
+    included.innerHTML = '<div class="reason">Just this item.</div>';
+  }
+  items.forEach((inc, i) => {
+    const row = document.createElement('button');
+    row.className = `inc${modal.slide === i + 1 ? ' active' : ''}`;
+    row.innerHTML = `<img src="${proxy(bestSize(inc.media?.mediaResources))}" alt="" loading="lazy"><div><strong>${escapeHtml(inc.title)}</strong><small>${escapeHtml(typeLabel(inc.type))}</small></div><em class="${inc.ownershipStatus === 'owned' ? 'owned' : ''}">${inc.ownershipStatus === 'owned' ? 'Owned' : 'Included'}</em>`;
+    row.onclick = () => setSlide(i + 1);
+    included.appendChild(row);
+  });
+
+  const partOf = $('#modalPartOf');
+  const superset = d?.supersetBundleMetadata;
+  if (superset?.urlName && superset.urlName !== offer.urlName) {
+    partOf.innerHTML = `Part of <a>${escapeHtml(superset.name)}</a>`;
+    partOf.querySelector('a').onclick = () => {
+      const target = state.shop?.offers.find((o) => o.urlName === superset.urlName);
+      openOffer(target || { urlName: superset.urlName, offerId: superset.urlName, title: superset.name, sections: [], color1: '#1c2447', color2: '#0a0d18', status: 'free' });
+    };
+  } else {
+    partOf.innerHTML = '';
+  }
+}
+
+$('#modalClose').onclick = closeOffer;
+$('#modalBg').onclick = closeOffer;
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('#modal').classList.contains('hidden')) closeOffer();
+});
+
+// Fade hints at the clipped edges of the two scroll areas, hidden once you reach the end.
+function updateScrollFades() {
+  const tabs = $('#modalTabs');
+  const tabFade = $('#modalTabsFade');
+  const tabEnd = tabs.scrollWidth <= tabs.clientWidth + 2 || tabs.scrollLeft + tabs.clientWidth >= tabs.scrollWidth - 2;
+  tabFade.classList.toggle('at-end', tabEnd);
+  const info = $('#modalInfoScroll');
+  const infoFade = $('#modalInfoFade');
+  const infoEnd = info.scrollHeight <= info.clientHeight + 2 || info.scrollTop + info.clientHeight >= info.scrollHeight - 2;
+  infoFade.classList.toggle('at-end', infoEnd);
+}
+$('#modalTabs').addEventListener('scroll', updateScrollFades);
+$('#modalInfoScroll').addEventListener('scroll', updateScrollFades);
+// Thumbnails and the big render arrive late and change the scroll heights, so keep the fades honest.
+const fadeObserver = new ResizeObserver(() => updateScrollFades());
+for (const sel of ['.modal-tabs', '.modal-included', '.modal-info-scroll']) fadeObserver.observe($(sel));
+window.addEventListener('resize', updateScrollFades);
+
 // ---------- privacy ----------
 // Press and hold the username (or right-click it) to blur it or sail under a pirate alias.
 function wirePrivacyMenu(em, s) {
@@ -274,6 +468,7 @@ function badgeFor(o) {
     case 'excluded': return { text: 'EXCLUDED', cls: 'muted' };
     case 'expired': return { text: 'GONE', cls: 'muted' };
     case 'failed': return { text: 'FAILED', cls: 'red' };
+    case 'claimed': return { text: 'CLAIMED', cls: 'green' };
     default: return { text: 'FREE', cls: '' };
   }
 }
@@ -285,6 +480,10 @@ function makeTile(o, index, isNew) {
   el.style.setProperty('--c1', o.color1);
   el.style.setProperty('--c2', o.color2);
   el.dataset.id = o.offerId;
+  el.addEventListener('click', (e) => {
+    if (e.target.closest('button, a')) return;
+    openOffer(o);
+  });
 
   const media = document.createElement('div');
   media.className = 'tile-media';
@@ -578,6 +777,7 @@ es.addEventListener('shop', (e) => {
   state.shop = JSON.parse(e.data);
   renderShop();
   renderStatus();
+  if (modal.offer) renderOffer();
 });
 es.addEventListener('log', (e) => addLog(JSON.parse(e.data)));
 es.addEventListener('progress', (e) => {

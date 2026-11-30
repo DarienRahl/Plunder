@@ -117,6 +117,7 @@ export function createClient({ transport = null } = {}) {
 
   return {
     getShop: () => doRequest('/item-shop.data'),
+    getOffer: (urlName) => doRequest(`/item-shop/offers/${encodeURIComponent(urlName)}.data`),
     async purchase(offerId, expectedTotalPrice = 0) {
       const csrfDoc = await doRequest('/item-shop/resources/csrf-token.data?_routes=routes%2Fitem-shop.resources.csrf-token');
       const csrfToken = csrfDoc?.['routes/item-shop.resources.csrf-token']?.data?.csrfToken;
