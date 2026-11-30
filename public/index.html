@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; script-src 'self'" />
+  <title>Plunder · Fortnite Item Shop auto-claimer</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Pirata+One&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="bg" aria-hidden="true">
+    <div class="glow g1"></div>
+    <div class="glow g2"></div>
+    <div class="glow g3"></div>
+    <div class="grain"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="brand">
+      <img class="brand-mark" src="/skull.svg" alt="" />
+      <div>
+        <h1>Plunder</h1>
+        <p>Making the treasure easier to grab</p>
+      </div>
+    </div>
+    <div class="connection" id="connection" title="Connection to the local server"><span class="dot"></span><span id="connectionText">connecting</span></div>
+  </header>
+
+  <div id="progress" class="progress hidden" aria-live="polite">
+    <div class="progress-text">
+      <span id="progressLabel">Plundering…</span>
+      <span id="progressStats"></span>
+    </div>
+    <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+  </div>
+
+  <main class="page">
+    <section class="hero card">
+      <div class="hero-text">
+        <h2 id="heroTitle">One sec</h2>
+        <p id="heroSub" class="lead">Talking to the local server...</p>
+        <div id="heroAssure" class="assure"></div>
+        <div class="hero-actions">
+          <button id="redeemAll" class="btn gold big" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 2 7l10 5 10-5-10-5Zm-10 10 10 5 10-5M2 17l10 5 10-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+            <span>Plunder all</span>
+            <em id="freeBadge">0</em>
+            <i class="shine"></i>
+          </button>
+          <button id="stopBtn" class="btn danger hidden">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>
+            <span>Stop</span>
+          </button>
+          <button id="refreshBtn" class="btn ghost" title="Fetch the latest Item Shop data">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Refresh</span>
+          </button>
+          <button id="loginBtn" class="btn ghost">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-8 9a8 8 0 0 1 16 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            <span id="loginLabel">Log in</span>
+          </button>
+          <button id="logoutBtn" class="btn ghost hidden" title="Forget the saved session">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M14 8l4 4-4 4M8 12h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Log out</span>
+          </button>
+        </div>
+        <details class="manual hidden" id="manual">
+          <summary>Cloudflare won't let the window through? Paste your cookies instead</summary>
+          <ol>
+            <li>Sign in at <a href="https://www.fortnite.com/item-shop" target="_blank" rel="noopener">fortnite.com/item-shop</a> in your normal browser.</li>
+            <li>Open DevTools (<kbd>F12</kbd>), go to <strong>Network</strong>, click any request to <code>www.fortnite.com</code>, then under <strong>Headers</strong> copy the whole <code>cookie:</code> value from the request headers.</li>
+            <li>Paste it below and hit Save. Everything after that runs through the API.</li>
+          </ol>
+          <textarea id="cookieInput" rows="4" spellcheck="false" placeholder="EPIC_SESSION_AP=…; EPIC_SESSION_AP2=…; …"></textarea>
+          <label class="ua-label">User agent of the browser you copied from <input id="uaInput" spellcheck="false" /></label>
+          <button id="cookieSubmit" class="btn ghost">Save cookies</button>
+        </details>
+      </div>
+      <div class="hero-stats">
+        <div class="stat"><span id="statTotal">–</span><label>Offers today</label></div>
+        <div class="stat gold"><span id="statFree">–</span><label>Free to claim</label></div>
+        <div class="stat teal"><span id="statClaimed">–</span><label>Claimed by Plunder</label></div>
+        <div class="stat"><span id="statOwned">–</span><label>Already owned</label></div>
+        <div class="stat wide"><span id="resetTimer">–:–:–</span><label>Shop resets in</label></div>
+      </div>
+    </section>
+
+    <section class="controls card">
+      <div class="auto">
+        <label class="switch" title="Automatically claim new free items">
+          <input type="checkbox" id="autoToggle" />
+          <span class="track"><span class="knob"></span></span>
+        </label>
+        <div class="auto-text">
+          <strong>Auto-plunder</strong>
+          <small>Runs right after the daily shop reset (00:00 UTC) and double-checks every
+            <select id="interval">
+              <option value="60">1 hour</option>
+              <option value="180">3 hours</option>
+              <option value="360">6 hours</option>
+              <option value="720">12 hours</option>
+            </select>
+            for anything new that's free. <span id="nextScan" class="next-scan"></span></small>
+        </div>
+      </div>
+      <div class="filters">
+        <div class="chips" id="chips"></div>
+        <label class="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <input id="search" type="search" placeholder="Search items…" autocomplete="off" />
+        </label>
+      </div>
+    </section>
+
+    <section class="shop">
+      <div id="grid" class="grid"></div>
+      <div id="empty" class="empty hidden">
+        <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 6c-12 0-20 8.4-20 19 0 6.2 2.7 11.2 7 14.5l1.6 8.4c.3 1.6 1.6 2.7 3.2 2.7h3l1-5.3h8.4l1 5.3h3c1.6 0 2.9-1.1 3.2-2.7l1.6-8.4c4.3-3.3 7-8.3 7-14.5C52 14.4 44 6 32 6Z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><circle cx="24" cy="27" r="4" fill="currentColor"/><circle cx="40" cy="27" r="4" fill="currentColor"/></svg>
+        <p id="emptyText">Nothing here yet.</p>
+      </div>
+    </section>
+
+    <section class="log card">
+      <div class="log-head">
+        <h3>Log</h3>
+        <button id="clearLog" class="link">Clear</button>
+      </div>
+      <div id="log" class="log-body"></div>
+    </section>
+
+    <footer class="footer">
+      <span>Runs on your PC and only talks to fortnite.com. Unofficial and we are not affiliated with Epic Games, our software is not official or endorsed by Epic Games in any way.</span>
+    </footer>
+  </main>
+
+  <div id="privacyMenu" class="pm hidden" role="menu"></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

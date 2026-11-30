@@ -1,0 +1,26 @@
+{
+  "name": "fortnite-plunderer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Claims every free Fortnite Item Shop item with Pirate Shop Access, through the fortnite.com .data API.",
+  "license": "MIT",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "electron": "electron .",
+    "login": "node src/login-cli.js",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "playwright-core": "^1.50.0"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "electron": "^45.5.0"
+  }
+}

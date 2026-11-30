@@ -1,0 +1,9 @@
+node_modules/
+data/
+docs/*.tmp.png
+*.log
+.env
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
