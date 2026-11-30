@@ -159,6 +159,8 @@ The claim runner takes every `free` offer, sorts bundles to the front (a bundle 
 - **Click a tile** for the detail view, like on the website: the 2048px render on the section background, a slide per included item, what you already own, when it leaves the shop, the bundle it belongs to, and a Claim button. No 3D turntable though, Epic's renderer for that is not something we can borrow.
 - The **log**: every claim, failure and rate limit, pushed live over Server-Sent Events.
 
+![Bundle detail view](docs/bundle-view.png)
+
 Item artwork is proxied through the local server and cached in `data/img-cache/`. Epic's image CDN only serves requests referred from fortnite.com and started rate-limiting after a few hundred direct loads, so each image is downloaded exactly once, through the signed-in session with the right referer, and served from disk afterwards.
 
 ---
