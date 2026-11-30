@@ -40,6 +40,8 @@ It comes as a desktop app (Electron) or as a plain Node server with a web UI. Bo
 ## Contents
 
 - [Install](#install)
+  - [Option 1: download a release](#option-1-download-a-release-no-build-tools-needed)
+  - [Option 2: run from source](#option-2-run-from-source)
 - [Start here](#start-here)
 - [What each request does](#what-each-request-does)
   - [1. Signing in](#1-signing-in)
@@ -57,11 +59,32 @@ It comes as a desktop app (Electron) or as a plain Node server with a web UI. Bo
 
 ## Install
 
+### Option 1: download a release (no build tools needed)
+
+Grab the build for your system from the [Releases page](https://github.com/KillaBoi/Plunder/releases/latest). No Node, no git, nothing to compile.
+
+| System | File | Notes |
+| --- | --- | --- |
+| Windows | `Plunder-Setup-x.y.z.exe` | Installer, lets you pick a folder. Or `Plunder-x.y.z-win.zip` if you'd rather not install anything. |
+| macOS (Apple Silicon) | `Plunder-x.y.z-arm64.dmg` | Drag to Applications. |
+| macOS (Intel) | `Plunder-x.y.z-x64.dmg` | Drag to Applications. |
+| Linux | `Plunder-x.y.z.AppImage` | `chmod +x Plunder-*.AppImage`, then run it. |
+
+The builds are not code signed (certificates cost money), so both operating systems will complain the first time:
+
+> [!WARNING]
+> **Windows**: SmartScreen says "unknown publisher". Click **More info**, then **Run anyway**. Some antivirus tools flag Electron installers on first sight, that is a false positive.
+> **macOS**: "Plunder can't be opened because Apple cannot check it". Open **System Settings, Privacy & Security**, scroll down and click **Open Anyway**. Do that once.
+
+Everything the app stores (login session, claim history, cached images) lives in your user data folder, not next to the executable: `%APPDATA%\Plunder` on Windows, `~/Library/Application Support/Plunder` on macOS, `~/.config/Plunder` on Linux.
+
+### Option 2: run from source
+
 Needs Node 20 or newer. The desktop app also needs Chrome or Edge for the one-time login on Windows (it uses Electron's own Chromium otherwise).
 
 ```
-git clone https://github.com/KillaBoi/fortnite-plunderer.git
-cd fortnite-plunderer
+git clone https://github.com/KillaBoi/Plunder.git
+cd Plunder
 npm install
 ```
 
