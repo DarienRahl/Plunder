@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Claims every free Fortnite Item Shop item with Pirate Shop Access, through the fortnite.com .data API.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "main": "electron/main.js",
   "scripts": {
     "start": "node src/server.js",

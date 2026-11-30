@@ -81,4 +81,6 @@ scripts/           icon generator and a helper for closing stale login windows
 
 ## License
 
-MIT. Not affiliated with Epic Games. Fortnite is a trademark of Epic Games, Inc.
+WTFPL, version 2. Do what you want with it. See [LICENSE](LICENSE).
+
+Not affiliated with Epic Games. Fortnite is a trademark of Epic Games, Inc.
