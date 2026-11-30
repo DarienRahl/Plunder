@@ -2,11 +2,12 @@ import express from 'express';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Plunderer } from './redeem.js';
-import { PORT, PUBLIC_DIR } from './config.js';
+import { PORT, PUBLIC_DIR, ensureDataDir } from './config.js';
 import { clearSession, sessionMeta, writeCookieJarFromHeader } from './session.js';
 import { createImageStore } from './images.js';
 
 export function startServer({ port = PORT, loginProvider = null, transport = null, imageFetcher = null, quiet = false } = {}) {
+  ensureDataDir();
   const plunderer = new Plunderer({ loginProvider });
   if (transport) plunderer.setTransport(transport);
   const images = createImageStore(imageFetcher ? { fetcher: imageFetcher } : {});

@@ -2,12 +2,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright-core';
-import { BASE_URL, COOKIE_JAR, DATA_DIR, ROOT_DIR, SESSION_FILE, sleep } from './config.js';
+import {
+  BASE_URL,
+  BROWSER_PROFILE_DIR,
+  COOKIE_JAR,
+  ROOT_DIR,
+  SESSION_FILE,
+  ensureDataDir,
+  ensurePrivateDirectory,
+  sleep,
+  writePrivateFile,
+} from './config.js';
 import { loadSessionMeta, writeCookieJar } from './session.js';
 
 const CHANNELS = ['chrome', 'msedge'];
 const LOGIN_TIMEOUT_MS = 8 * 60 * 1000;
-const PROFILE_DIR = path.join(DATA_DIR, 'chrome-profile');
+const PROFILE_DIR = BROWSER_PROFILE_DIR;
 
 // Only ever kills browsers that Playwright itself launched (or ones holding our
 // private profile), never the user's own Chrome/Edge windows.
@@ -22,7 +32,7 @@ function killStaleBrowsers() {
 }
 
 async function launchPersistent(onStatus) {
-  fs.mkdirSync(PROFILE_DIR, { recursive: true });
+  ensurePrivateDirectory(PROFILE_DIR);
   const options = {
     headless: false,
     viewport: null,
@@ -66,6 +76,7 @@ async function isLoggedInOnPage(page) {
  * cookie jar in data/cookies.txt.
  */
 export async function launchLogin({ onStatus } = {}) {
+  ensureDataDir();
   killStaleBrowsers();
   const hasSession = !!loadSessionMeta() && fs.existsSync(COOKIE_JAR);
   if (hasSession) onStatus?.('Using the saved session. The window should already be logged in.', 'info');
@@ -95,7 +106,7 @@ export async function launchLogin({ onStatus } = {}) {
           if (!userAgent) await sleep(1000);
         }
         const state = await context.storageState();
-        fs.writeFileSync(SESSION_FILE, JSON.stringify({ ...state, userAgent, savedAt: Date.now(), manual: false }, null, 2));
+        writePrivateFile(SESSION_FILE, JSON.stringify({ ...state, userAgent, savedAt: Date.now(), manual: false }, null, 2));
         writeCookieJar(state);
         onStatus?.(`Logged in. Saved ${state.cookies.length} cookies.`, 'success');
         return { ok: true };
