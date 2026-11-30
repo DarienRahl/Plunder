@@ -2,13 +2,23 @@ import electron from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startServer } from '../src/server.js';
-import { BASE_URL, COOKIE_JAR, SESSION_FILE } from '../src/config.js';
-import { writeCookieJar } from '../src/session.js';
 
 const { app, BrowserWindow, Menu, session, shell } = electron;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+// The server modules resolve their data folder at import time, so decide where
+// it lives first: inside the app's userData folder once packaged, ./data in dev.
+if (app.isPackaged) app.setName('Plunder');
+process.env.PLUNDER_DATA_DIR ||= app.isPackaged ? app.getPath('userData') : path.join(__dirname, '..', 'data');
+fs.mkdirSync(process.env.PLUNDER_DATA_DIR, { recursive: true });
+
+const [{ startServer }, { BASE_URL, COOKIE_JAR, DATA_DIR, SESSION_FILE }, { writeCookieJar }] = await Promise.all([
+  import('../src/server.js'),
+  import('../src/config.js'),
+  import('../src/session.js'),
+]);
+
 const PARTITION = 'persist:plunder';
 const ICON = path.join(__dirname, '..', 'assets', 'icon.png');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -264,8 +274,7 @@ if (!gotLock) {
       transport: createTransport(),
       imageFetcher: createImageFetcher(),
     });
-    fs.writeFileSync(path.join(__dirname, '..', 'data', 'port.txt'), String(port));
-    createMainWindow(port);
+    fs.writeFileSync(path.join(DATA_DIR, 'port.txt'), String(port));    createMainWindow(port);
 
     if (await hasEpicSession()) await captureSession().catch(() => {});
     plunderer.log('info', 'Plunder is ready. Press Log in if the shop does not load.');

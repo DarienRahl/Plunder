@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export const ROOT_DIR = path.resolve(__dirname, '..');
-export const DATA_DIR = path.join(ROOT_DIR, 'data');
+// Packaged apps cannot write next to their source, so Electron points this at
+// its userData folder before the server modules load. Web mode keeps ./data.
+export const DATA_DIR = process.env.PLUNDER_DATA_DIR || path.join(ROOT_DIR, 'data');
 export const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 
 export const SESSION_FILE = path.join(DATA_DIR, 'session.json');

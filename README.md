@@ -39,18 +39,19 @@ It comes as a desktop app (Electron) or as a plain Node server with a web UI. Bo
 
 ## Contents
 
-- Install
-- Start here
-- What each request does
-  - 1. Signing in
-  - 2. Reading the shop
-  - 3. Claiming an item
-- The UI, briefly
-- Privacy mode
-- When it stops working
-- Jargon, briefly
-- Thanks
-- License
+- [Install](#install)
+- [Start here](#start-here)
+- [What each request does](#what-each-request-does)
+  - [1. Signing in](#1-signing-in)
+  - [2. Reading the shop](#2-reading-the-shop)
+  - [3. Claiming an item](#3-claiming-an-item)
+- [The UI, briefly](#the-ui-briefly)
+- [Privacy mode](#privacy-mode)
+- [When it stops working](#when-it-stops-working)
+- [Jargon, briefly](#jargon-briefly)
+- [Building a release](#building-a-release)
+- [Thanks](#thanks)
+- [License](#license)
 
 ---
 
@@ -222,7 +223,31 @@ src/images.js         image proxy + disk cache
 src/session.js        cookie jar helpers for web mode
 src/login.js          Playwright login for web mode
 scripts/              icon generator, stale-browser cleanup
+.github/workflows/   release builds on tag push
 ```
+
+---
+
+## Building a release
+
+`electron-builder` is configured in `package.json`. The Windows installer, zip, macOS dmg and Linux AppImage all come out of:
+
+```
+npm run dist:win      # on Windows
+npm run dist:mac      # on macOS
+npm run dist:linux    # on Linux
+```
+
+Artifacts land in `release/` and are named after the `version` field, for example `Plunder-Setup-1.0.0.exe`.
+
+You do not have to build by hand. Pushing a tag runs `.github/workflows/release.yml`, which builds all three platforms on GitHub's runners and attaches everything to the release:
+
+```
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+The builds are unsigned. Windows SmartScreen will say "unknown publisher" (More info, then Run anyway) and macOS will want you to allow the app in System Settings. Code signing certificates cost money, so that is a later problem.
 
 ---
 

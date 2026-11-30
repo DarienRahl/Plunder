@@ -1,5 +1,6 @@
 node_modules/
 data/
+release/
 docs/*.tmp.png
 *.log
 .env
