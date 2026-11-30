@@ -10,6 +10,7 @@ const isCloudflareCookie = (name) => /^(__cf|cf_)/i.test(name);
 // Netscape cookie file that curl can use with -b/-c. HttpOnly cookies are
 // prefixed with "#HttpOnly_" which curl understands.
 export function writeCookieJar(storageState, file = COOKIE_JAR) {
+  if (file === COOKIE_JAR) ensureDataDir();
   const lines = ['# Netscape HTTP Cookie File', '# Written by Plunder'];
   for (const c of storageState?.cookies || []) {
     if (isCloudflareCookie(c.name)) continue;
@@ -20,7 +21,7 @@ export function writeCookieJar(storageState, file = COOKIE_JAR) {
     const prefix = c.httpOnly ? '#HttpOnly_' : '';
     lines.push([`${prefix}${domain}`, includeSub, c.path || '/', secure, String(expires), c.name, c.value].join('\t'));
   }
-  fs.writeFileSync(file, lines.join('\n') + '\n');
+  writePrivateFile(file, lines.join('\n') + '\n');
   return file;
 }
 
@@ -90,6 +91,7 @@ export function clearSession() {
 // Fallback when the browser window is blocked by a Cloudflare check: paste the
 // raw `cookie:` request header copied from the browser's DevTools.
 export function writeCookieJarFromHeader(cookieHeader, { userAgent } = {}) {
+  ensureDataDir();
   const lines = ['# Netscape HTTP Cookie File', '# Written by Plunder (manual import)'];
   let count = 0;
   for (const part of String(cookieHeader || '').split(';')) {
@@ -102,8 +104,8 @@ export function writeCookieJarFromHeader(cookieHeader, { userAgent } = {}) {
     count++;
   }
   if (count === 0) return 0;
-  fs.writeFileSync(COOKIE_JAR, lines.join('\n') + '\n');
+  writePrivateFile(COOKIE_JAR, lines.join('\n') + '\n');
   const prev = readJson(SESSION_FILE, {}) || {};
-  fs.writeFileSync(SESSION_FILE, JSON.stringify({ ...prev, userAgent: userAgent || prev.userAgent, savedAt: Date.now(), manual: true }, null, 2));
+  writePrivateFile(SESSION_FILE, JSON.stringify({ ...prev, userAgent: userAgent || prev.userAgent, savedAt: Date.now(), manual: true }, null, 2));
   return count;
 }

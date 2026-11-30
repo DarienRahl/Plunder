@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { BASE_URL, COOKIE_JAR, readJson, SESSION_FILE } from './config.js';
+import { BASE_URL, COOKIE_JAR, SESSION_FILE, ensurePrivateFile, readJson } from './config.js';
 import { readCookieJar } from './session.js';
 import { decodeTurboStream } from './turbo-stream.js';
 
@@ -34,6 +34,13 @@ function curl(args, { input } = {}) {
     child.stderr.on('data', (d) => (err += d));
     child.on('error', (e) => reject(new EpicError(`Could not run curl: ${e.message}`, 'network')));
     child.on('close', (code) => {
+      try {
+        // curl may update its cookie jar itself; reassert the file boundary
+        // before the request result is exposed to the rest of the app.
+        ensurePrivateFile(COOKIE_JAR);
+      } catch (err) {
+        return reject(new EpicError(`Could not secure the saved session: ${err.message}`, 'session'));
+      }
       if (code !== 0) return reject(new EpicError(`curl exited with ${code}: ${err.replace(/WARNING:[^\n]*/g, '').trim()}`, 'network'));
       const idx = out.lastIndexOf(STATUS_MARKER);
       if (idx === -1) return reject(new EpicError('Unexpected curl output.', 'parse'));

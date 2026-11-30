@@ -11,13 +11,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // it lives first: inside the app's userData folder once packaged, ./data in dev.
 if (app.isPackaged) app.setName('Plunder');
 process.env.PLUNDER_DATA_DIR ||= app.isPackaged ? app.getPath('userData') : path.join(__dirname, '..', 'data');
-fs.mkdirSync(process.env.PLUNDER_DATA_DIR, { recursive: true });
 
 const [{ startServer }, { BASE_URL, COOKIE_JAR, DATA_DIR, SESSION_FILE }, { clearSession, writeCookieJar }] = await Promise.all([
   import('../src/server.js'),
   import('../src/config.js'),
   import('../src/session.js'),
 ]);
+ensureDataDir();
 
 const PARTITION = 'persist:plunder';
 const ICON = path.join(__dirname, '..', 'assets', 'icon.png');
