@@ -94,7 +94,11 @@ export function startServer({ port = PORT, loginProvider = null, logoutProvider 
     const url = String(req.query.u || '');
     try {
       const img = await images.get(url);
-      if (img.status !== 200) return res.status(img.status === 400 ? 400 : 502).end();
+      if (img.status !== 200) {
+        const status = [400, 413, 415, 503].includes(img.status) ? img.status : 502;
+        if (status === 503) res.set('Retry-After', '1');
+        return res.status(status).end();
+      }
       res.set('Content-Type', img.type || 'application/octet-stream');
       res.set('Cache-Control', 'public, max-age=86400');
       res.send(img.body);

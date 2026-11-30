@@ -111,10 +111,59 @@ function spoofImageReferer(ses) {
 
 function createImageFetcher() {
   const ses = epicSession();
-  return (url) =>
+  return (url, { canonicalizeUrl, maxBytes }) =>
     withSessionRequest(async () => {
-      const res = await ses.fetch(url, { credentials: 'include' });
-      return { status: res.status, type: res.headers.get('content-type') || '', body: Buffer.from(await res.arrayBuffer()) };
+      let current = canonicalizeUrl(url);
+      if (!current) return { status: 400, type: 'text/plain', body: Buffer.alloc(0) };
+
+      for (let redirects = 0; redirects <= 5; redirects++) {
+        const res = await ses.fetch(current, { credentials: 'include', redirect: 'manual' });
+        if ([301, 302, 303, 307, 308].includes(res.status)) {
+          const location = res.headers.get('location');
+          await res.body?.cancel();
+          if (!location || redirects === 5) return { status: 508, type: 'text/plain', body: Buffer.alloc(0) };
+          let next;
+          try {
+            next = canonicalizeUrl(new URL(location, current).href);
+          } catch {
+            next = null;
+          }
+          if (!next) return { status: 400, type: 'text/plain', body: Buffer.alloc(0) };
+          current = next;
+          continue;
+        }
+
+        const type = res.headers.get('content-type') || '';
+        if (res.status !== 200) {
+          await res.body?.cancel();
+          return { status: res.status, type, body: Buffer.alloc(0) };
+        }
+
+        const declaredBytes = Number(res.headers.get('content-length'));
+        if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+          await res.body?.cancel();
+          return { status: 413, type: 'text/plain', body: Buffer.alloc(0) };
+        }
+
+        const chunks = [];
+        let bytes = 0;
+        const reader = res.body?.getReader();
+        if (reader) {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            bytes += value.byteLength;
+            if (bytes > maxBytes) {
+              await reader.cancel();
+              return { status: 413, type: 'text/plain', body: Buffer.alloc(0) };
+            }
+            chunks.push(Buffer.from(value));
+          }
+        }
+        return { status: res.status, type, body: Buffer.concat(chunks, bytes) };
+      }
+
+      return { status: 508, type: 'text/plain', body: Buffer.alloc(0) };
     });
 }
 
