@@ -3,6 +3,11 @@ name: Release
 on:
   push:
     tags: ['v*']
+    # A version bump (or a change to this workflow) on main releases
+    # v<package.json version> too, so a release never depends on pushing a tag.
+    branches: [main]
+    paths: ['package.json', '.github/workflows/release.yml']
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -47,8 +52,22 @@ jobs:
   release:
     name: Attach to release
     needs: build
+    # Attach whatever did build. A macOS runner that is never assigned (GitHub
+    # capacity) must not keep the Windows and Linux builds off the release.
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: package.json
+          sparse-checkout-cone-mode: false
+      - id: tag
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/download-artifact@v4
         with:
           path: release
@@ -56,4 +75,7 @@ jobs:
       - run: ls -la release
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: Plunder ${{ steps.tag.outputs.name }}
+          fail_on_unmatched_files: true
           files: release/*
