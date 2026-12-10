@@ -12,7 +12,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 if (app.isPackaged) app.setName('Plunder');
 process.env.PLUNDER_DATA_DIR ||= app.isPackaged ? app.getPath('userData') : path.join(__dirname, '..', 'data');
 
-const [{ startServer }, { BASE_URL, COOKIE_JAR, DATA_DIR, SESSION_FILE }, { clearSession, writeCookieJar }] = await Promise.all([
+const [{ startServer }, { BASE_URL, DATA_DIR, SESSION_FILE, ensureDataDir, writePrivateFile }, { clearSession, writeCookieJar }] = await Promise.all([
   import('../src/server.js'),
   import('../src/config.js'),
   import('../src/session.js'),
@@ -185,7 +185,7 @@ async function captureSession() {
       savedAt: Date.now(),
       manual: false,
     };
-    fs.writeFileSync(SESSION_FILE, JSON.stringify(state, null, 2));
+    writePrivateFile(SESSION_FILE, JSON.stringify(state, null, 2));
     writeCookieJar(state);
     return state;
   });

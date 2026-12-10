@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { COOKIE_JAR, LOGIN_PROFILE_DIR, SESSION_FILE, SHOP_HOST, readJson } from './config.js';
+import { COOKIE_JAR, LOGIN_PROFILE_DIR, SESSION_FILE, SHOP_HOST, ensureDataDir, readJson, writePrivateFile } from './config.js';
 
 // Cloudflare's own cookies (__cf_bm, cf_clearance, ...) are bound to the browser
 // that obtained them, so sending them from curl only causes challenges. curl gets

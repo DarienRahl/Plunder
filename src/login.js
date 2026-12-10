@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright-core';
-import { BASE_URL, COOKIE_JAR, LOGIN_PROFILE_DIR, ROOT_DIR, SESSION_FILE, sleep } from './config.js';
+import { BASE_URL, COOKIE_JAR, LOGIN_PROFILE_DIR, ROOT_DIR, SESSION_FILE, ensurePrivateDirectory, sleep, writePrivateFile } from './config.js';
 import { clearSession, loadSessionMeta, writeCookieJar } from './session.js';
 
 const CHANNELS = ['chrome', 'msedge'];
@@ -25,7 +25,7 @@ function killStaleBrowsers() {
 }
 
 async function launchPersistent(onStatus) {
-  fs.mkdirSync(LOGIN_PROFILE_DIR, { recursive: true });
+  ensurePrivateDirectory(LOGIN_PROFILE_DIR);
   const options = {
     headless: false,
     viewport: null,
@@ -110,7 +110,7 @@ export async function launchLogin({ onStatus } = {}) {
         }
         const state = await context.storageState();
         if (generation !== loginGeneration) break;
-        fs.writeFileSync(SESSION_FILE, JSON.stringify({ ...state, userAgent, savedAt: Date.now(), manual: false }, null, 2));
+        writePrivateFile(SESSION_FILE, JSON.stringify({ ...state, userAgent, savedAt: Date.now(), manual: false }, null, 2));
         writeCookieJar(state);
         onStatus?.(`Logged in. Saved ${state.cookies.length} cookies.`, 'success');
         return { ok: true };
