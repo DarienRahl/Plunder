@@ -663,7 +663,7 @@ function renderProgress(p = state.progress) {
   $('#progressLabel').textContent = r.finished
     ? `Done. ${r.ok} claimed, ${r.failed} failed`
     : r.sessionExpired ? 'Session expired. Log in to continue.' : r.stopped ? 'Stopping...' : `Claiming ${Math.min(r.done + 1, r.total)} of ${r.total}${r.current ? `: ${r.current.title}` : ''}`;
-  $('#progressStats').textContent = `${r.ok} claimed, ${r.failed} failed, ${pct}%`;
+  $('#progressStats').textContent = `${r.ok} claimed, ${r.owned ? `${r.owned} already owned, ` : ""}${r.failed} failed, ${pct}%`;
   if (r.finished) {
     clearTimeout(state.hideProgressTimer);
     const id = r.id;

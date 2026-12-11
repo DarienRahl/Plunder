@@ -131,6 +131,18 @@ function typeLabel(node) {
   }
 }
 
+// Epic answers a purchase of something already in the locker with
+// "... AthenaPickaxe:pickaxe_x x 1 (exceeding the limit of 0)": the offer's
+// purchase limit is used up, i.e. the item is owned. Not a real failure.
+export function isAlreadyOwnedError(message) {
+  return /exceeding the limit of 0/i.test(String(message || ''));
+}
+
+function grantIds(node) {
+  const ids = node.ownershipCalculationData?.itemGrantTemplateIds;
+  return Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && id).map((id) => id.toLowerCase()) : [];
+}
+
 function parseOffers(catalog, attempted) {
   const map = new Map();
   const now = Date.now();
@@ -155,11 +167,16 @@ function parseOffers(catalog, attempted) {
     const inWindow = (!inDate || now >= inDate) && (!outDate || now <= outDate);
     const free = mtx && finalPrice === 0;
     const prev = attempted[node.offerId];
+    // Claimed elsewhere in this run (a bundle), or Epic said it is already owned.
+    const ownedLocally = prev?.status === 'owned' || (prev?.status === 'failed' && isAlreadyOwnedError(prev.error));
 
     let status;
     let reason = null;
     if (owned) {
       status = prev?.status === 'claimed' ? 'claimed' : 'owned';
+    } else if (ownedLocally) {
+      status = 'owned';
+      reason = prev.reason || 'Already owned';
     } else if (!inWindow) {
       status = 'expired';
     } else if (excluded) {
@@ -194,14 +211,15 @@ function parseOffers(catalog, attempted) {
       basePrice,
       finalPrice,
       currencyType: currency || '',
-      owned,
+      owned: owned || ownedLocally,
+      grants: grantIds(node),
       ownershipCount: node.ownershipCount ?? 0,
       excluded,
       inDate: node.inDate || null,
       outDate: node.outDate || null,
       hasVariants: !!node.hasVariants,
       multiSku: !!node.multiSku,
-      eligible: !owned && free && !excluded && inWindow,
+      eligible: !owned && !ownedLocally && free && !excluded && inWindow,
       status,
       reason,
       attemptedAt: prev?.at || null,
@@ -417,8 +435,8 @@ export class Plunderer extends EventEmitter {
 
   progress() {
     if (!this.run) return null;
-    const { id, source, total, done, ok, failed, startedAt, stopped, sessionExpired, current } = this.run;
-    return { id, source, total, done, ok, failed, startedAt, stopped, sessionExpired, current, finished: !!this.run.finishedAt };
+    const { id, source, total, done, ok, owned, failed, startedAt, stopped, sessionExpired, current } = this.run;
+    return { id, source, total, done, ok, owned, failed, startedAt, stopped, sessionExpired, current, finished: !!this.run.finishedAt };
   }
 
   // Raw catalog node for one offer, for debugging fields the parser drops.
@@ -494,7 +512,7 @@ export class Plunderer extends EventEmitter {
     let targets = shop.offers.filter((o) => o.eligible);
     if (Array.isArray(offerIds) && offerIds.length) targets = targets.filter((o) => offerIds.includes(o.offerId));
     if (!retryFailed) targets = targets.filter((o) => !this.state.attempted[o.offerId]);
-    targets = targets.filter((o) => this.state.attempted[o.offerId]?.status !== 'claimed');
+    targets = targets.filter((o) => !['claimed', 'owned'].includes(this.state.attempted[o.offerId]?.status));
     // Bundles first: claiming a bundle usually makes its single items owned too.
     targets.sort((a, b) => (a.type === 'Bundle' ? 0 : 1) - (b.type === 'Bundle' ? 0 : 1));
 
@@ -504,6 +522,7 @@ export class Plunderer extends EventEmitter {
       total: targets.length,
       done: 0,
       ok: 0,
+      owned: 0,
       failed: 0,
       startedAt: Date.now(),
       finishedAt: null,
@@ -526,10 +545,22 @@ export class Plunderer extends EventEmitter {
 
     const client = createClient({ transport: this.transport });
     const { minDelayMs, maxDelayMs } = this.settings;
+    // Item template ids granted during this run. A bundle grants its items, so
+    // the single offers for those items must not be bought again.
+    const granted = new Set();
 
     try {
       for (const offer of targets) {
         if (this.run.stopped) break;
+        if (offer.grants?.length && offer.grants.every((id) => granted.has(id))) {
+          this.markOwned(offer, 'Included in a bundle claimed just now');
+          this.log('info', `Skipped: ${offer.title} (already granted by a bundle)`);
+          this.run.done++;
+          this.run.owned++;
+          this.emit('progress', this.progress());
+          this.emit('shop', this.shop);
+          continue;
+        }
         this.run.current = { offerId: offer.offerId, title: offer.title, image: offer.image };
         this.emit('progress', this.progress());
 
@@ -555,7 +586,12 @@ export class Plunderer extends EventEmitter {
 
         if (this.run.stopped && !result) break;
 
-        if (lastError) {
+        const rejection = lastError ? lastError.message : result && !result.ok ? result.error || 'Epic rejected the purchase.' : null;
+        if (rejection && isAlreadyOwnedError(rejection)) {
+          this.run.owned++;
+          this.markOwned(offer, 'Already owned');
+          this.log('info', `Already owned: ${offer.title}`);
+        } else if (lastError) {
           this.run.failed++;
           this.state.attempted[offer.offerId] = {
             status: 'failed',
@@ -584,6 +620,8 @@ export class Plunderer extends EventEmitter {
             at: Date.now(),
             loot: result.loot,
           };
+          for (const id of offer.grants || []) granted.add(id);
+          for (const id of result.loot || []) if (typeof id === 'string') granted.add(id.toLowerCase());
           this.log('success', `Claimed: ${offer.title}${result.loot?.length ? ` (${result.loot.length} item${result.loot.length === 1 ? '' : 's'})` : ''}`);
           this.emit('claimed', { offerId: offer.offerId, title: offer.title });
         } else {
@@ -600,14 +638,7 @@ export class Plunderer extends EventEmitter {
         }
 
         this.persistState();
-        if (this.shop) {
-          const live = this.shop.offers.find((o) => o.offerId === offer.offerId);
-          if (live) {
-            live.status = this.state.attempted[offer.offerId].status;
-            live.attemptedAt = this.state.attempted[offer.offerId].at;
-            live.reason = this.state.attempted[offer.offerId].error || null;
-          }
-        }
+        this.applyAttempt(offer.offerId);
         this.run.done++;
         this.emit('progress', this.progress());
         this.emit('shop', this.shop);
@@ -625,12 +656,38 @@ export class Plunderer extends EventEmitter {
       const suffix = finished.sessionExpired ? ' (session expired)' : finished.rateLimited ? ' (rate limited)' : finished.stopped ? ' (stopped early)' : '';
       this.log(
         'info',
-        `${label} done. ${finished.ok} claimed, ${finished.failed} failed, ${finished.done} of ${finished.total} processed${suffix}.`,
+        `${label} done. ${finished.ok} claimed, ${finished.owned} already owned, ${finished.failed} failed, ${finished.done} of ${finished.total} processed${suffix}.`,
       );
       this.nextCheck = this.computeNextCheck();
       this.emit('status', this.summary());
       return { total: finished.total, ok: finished.ok, failed: finished.failed };
     }
+  }
+
+  // Mirror a recorded attempt onto the live shop offer the UI shows.
+  applyAttempt(offerId) {
+    const attempt = this.state.attempted[offerId];
+    const live = this.shop?.offers.find((o) => o.offerId === offerId);
+    if (!attempt || !live) return;
+    live.status = attempt.status;
+    live.attemptedAt = attempt.at;
+    live.reason = attempt.error || attempt.reason || null;
+    if (attempt.status === 'owned') {
+      live.owned = true;
+      live.eligible = false;
+    }
+  }
+
+  markOwned(offer, reason) {
+    this.state.attempted[offer.offerId] = {
+      status: 'owned',
+      title: offer.title,
+      type: offer.type,
+      at: Date.now(),
+      reason,
+    };
+    this.persistState();
+    this.applyAttempt(offer.offerId);
   }
 
   stop() {
